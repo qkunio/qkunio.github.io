@@ -29,24 +29,22 @@ export const profile: Profile = {
     {
       name: "MoonCode App",
       period: "2026.10 - 至今",
-      status: "iOS 已上架",
       tagline: "独立负责人",
       summary: "一款AI Coding远程控制产品",
       highlights: [
         "AppStore 大陆区软件与开发工具 最高排名 #28，进 5 国排行榜前200",
         "累计用户2000+",
       ],
-      tags: ["iOS", "AI Coding", "远程控制", "独立开发"],
       logo: "/projects/mooncode.png",
+      link: "https://apps.apple.com/cn/app/kimicode-mobile/id6813777141",
     },
     {
       name: "取舍相册 App",
       period: "2026.03 - 至今",
-      status: "iOS 已上架",
       tagline: "独立负责人",
       summary: "一款相册清理产品",
-      tags: ["iOS", "相册清理", "交互设计", "本地隐私"],
       logo: "/projects/qushe.jpg",
+      link: "https://apps.apple.com/cn/app/id6759721014",
     },
   ],
   contact: {

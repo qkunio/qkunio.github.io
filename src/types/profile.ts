@@ -9,12 +9,11 @@ export type InternshipEntry = {
 export type ProjectEntry = {
   name: string;
   period: string;
-  status: string;
   tagline: string;
   summary: string;
   highlights?: string[];
-  tags: string[];
   logo?: string;
+  link?: string;
 };
 
 export type Profile = {
