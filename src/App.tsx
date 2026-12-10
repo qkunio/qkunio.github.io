@@ -674,7 +674,16 @@ function App() {
                   <div className="timeline-period">{project.period}</div>
                   <div className="timeline-body">
                     <div className="project-heading">
-                      <h2>{project.name}</h2>
+                      <div className="project-title">
+                        {project.logo ? (
+                          <img
+                            className="project-logo"
+                            src={project.logo}
+                            alt={`${project.name} logo`}
+                          />
+                        ) : null}
+                        <h2>{project.name}</h2>
+                      </div>
                       <span>{project.status}</span>
                     </div>
                     <p className="project-tagline">{project.tagline}</p>

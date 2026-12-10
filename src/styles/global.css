@@ -294,7 +294,8 @@ a {
   color: var(--text);
 }
 
-.internship-heading {
+.internship-heading,
+.project-title {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -303,6 +304,17 @@ a {
 .company-logo {
   width: 36px;
   height: 36px;
+  padding: 5px;
+  background: #ffffff;
+  object-fit: contain;
+  border-radius: 10px;
+  flex-shrink: 0;
+}
+
+.project-logo {
+  width: 36px;
+  height: 36px;
+  background: #ffffff;
   object-fit: cover;
   border-radius: 10px;
   flex-shrink: 0;
@@ -310,7 +322,7 @@ a {
 
 .project-heading {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
 }

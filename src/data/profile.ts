@@ -15,12 +15,14 @@ export const profile: Profile = {
       role: "AI产品实习",
       period: "2026.07 - 2026.10",
       summary: "参与抖音AI工作台建设",
+      logo: "/companies/bytedance.png",
     },
     {
       company: "腾讯音乐",
       role: "AI产品实习",
       period: "2026.04 - 2026.07",
       summary: "参与喜马拉雅首页个性化推荐内容Agent Flow设计",
+      logo: "/companies/tme.png",
     },
   ],
   projects: [
@@ -35,6 +37,7 @@ export const profile: Profile = {
         "累计用户2000+",
       ],
       tags: ["iOS", "AI Coding", "远程控制", "独立开发"],
+      logo: "/projects/mooncode.png",
     },
     {
       name: "取舍相册 App",
@@ -43,6 +46,7 @@ export const profile: Profile = {
       tagline: "独立负责人",
       summary: "一款相册清理产品",
       tags: ["iOS", "相册清理", "交互设计", "本地隐私"],
+      logo: "/projects/qushe.jpg",
     },
   ],
   contact: {

@@ -14,6 +14,7 @@ export type ProjectEntry = {
   summary: string;
   highlights?: string[];
   tags: string[];
+  logo?: string;
 };
 
 export type Profile = {
