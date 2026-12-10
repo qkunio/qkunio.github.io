@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
-import { TextmodeBackground } from "./components/TextmodeBackground";
+import { LivingAsciiBackground } from "./components/LivingAsciiBackground";
 import { profile } from "./data/profile";
 
 const sections = [
@@ -153,7 +153,7 @@ function App() {
   return (
     <div className="page-root">
       <div className="page-background" aria-hidden="true">
-        <TextmodeBackground />
+        <LivingAsciiBackground />
       </div>
       <div className="page-background-scrim" aria-hidden="true" />
 
