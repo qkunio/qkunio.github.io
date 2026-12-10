@@ -1,4 +1,4 @@
-# CWu101.github.io
+# qkunio.github.io
 
 Personal website built with Vite, React, and TypeScript.
 
