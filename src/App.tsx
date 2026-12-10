@@ -645,8 +645,7 @@ function App() {
             <p className="section-label">Internship</p>
             <div className="timeline-list">
               {profile.internships.map((entry) => (
-                <article className="timeline-item" key={`${entry.company}-${entry.period}`}>
-                  <div className="timeline-period">{entry.period}</div>
+                <article className="timeline-item" key={`${entry.company}-${entry.role}`}>
                   <div className="timeline-body">
                     <div className="internship-heading">
                       {entry.logo ? (
@@ -671,7 +670,6 @@ function App() {
             <div className="timeline-list">
               {profile.projects.map((project) => (
                 <article className="timeline-item project-item" key={project.name}>
-                  <div className="timeline-period">{project.period}</div>
                   <div className="timeline-body">
                     <div className="project-heading">
                       <div className="project-title">
@@ -695,7 +693,6 @@ function App() {
                         </a>
                       ) : null}
                     </div>
-                    <p className="project-tagline">{project.tagline}</p>
                     <p>{project.summary}</p>
                     {project.highlights && project.highlights.length > 0 ? (
                       <ul className="project-highlights">

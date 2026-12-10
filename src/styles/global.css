@@ -248,17 +248,8 @@ a {
 
 .timeline-item {
   display: grid;
-  grid-template-columns: 140px minmax(0, 1fr);
-  gap: 24px;
-  padding: 20px 18px;
-  border-radius: 16px;
-  border: 1px solid transparent;
-}
-
-.timeline-period {
-  padding-top: 6px;
-  font-size: 0.85rem;
-  color: var(--text-faint);
+  grid-template-columns: minmax(0, 1fr);
+  padding: 14px 0;
 }
 
 .timeline-body {
@@ -349,10 +340,6 @@ a {
 
 .project-cta:active {
   transform: scale(0.97);
-}
-
-.project-tagline {
-  color: var(--text);
 }
 
 .project-highlights {
