@@ -3,11 +3,10 @@
  * MIT License — Copyright (c) 2026 Yusen
  *
  * Rebuilds the source image as an instanced field of swaying grass strands
- * rendered in a single WebGL2 MRT pass (color + doubled-angle heading) for
- * real-time background performance.
+ * rendered in a single native WebGL2 MRT pass (color + doubled-angle heading)
+ * using precomputed structure-tensor maps and GPU UV cropping.
  */
-import * as THREE from "three";
-import type { DerivedMaps } from "./maps";
+import { createProgram } from "./glUtils";
 
 const TAU = Math.PI * 2;
 const SEG = 4; // smooth 4-segment ribbon per strand
@@ -27,11 +26,35 @@ function mulberry32(seed: number): () => number {
 }
 
 const COMMON = /* glsl */ `
-  uniform sampler2D tImg, tMap;
-  uniform vec2 uRes, uWind;
+  uniform sampler2D tImg;
+  uniform sampler2D tMap;
+  uniform vec2 uRes;
+  uniform vec2 uWind;
   uniform vec3 uSheen;
-  uniform float uT, uLight, uAmp;
+  uniform vec4 uCrop;
+  uniform float uMapHalfTexel;
+  uniform float uT;
+  uniform float uLight;
+  uniform float uAmp;
   const float TAU = 6.28318530718;
+
+  vec2 cropUv(vec2 uv) {
+    return uCrop.xy + clamp(uv, 0.0, 1.0) * uCrop.zw;
+  }
+
+  vec2 sampleHeight(vec2 uv) {
+    vec2 p = cropUv(uv);
+    float uL = clamp(p.x * 0.5, uMapHalfTexel, 0.5 - uMapHalfTexel);
+    return texture(tMap, vec2(uL, p.y)).rg;
+  }
+
+  vec4 sampleMap(vec2 uv) {
+    vec2 p = cropUv(uv);
+    float uL = clamp(p.x * 0.5, uMapHalfTexel, 0.5 - uMapHalfTexel);
+    vec2 rg = texture(tMap, vec2(uL, p.y)).rg;
+    vec2 ba = texture(tMap, vec2(uL + 0.5, p.y)).rg;
+    return vec4(rg, ba);
+  }
 
   float hash(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -77,36 +100,44 @@ const COMMON = /* glsl */ `
 
   float relight(vec2 uv) {
     vec2 px = 5.0 / uRes;
-    vec4 l = texture(tMap, uv - vec2(px.x, 0.0)), r = texture(tMap, uv + vec2(px.x, 0.0));
-    vec4 d = texture(tMap, uv - vec2(0.0, px.y)), u = texture(tMap, uv + vec2(0.0, px.y));
+    vec2 l = sampleHeight(uv - vec2(px.x, 0.0));
+    vec2 r = sampleHeight(uv + vec2(px.x, 0.0));
+    vec2 d = sampleHeight(uv - vec2(0.0, px.y));
+    vec2 u = sampleHeight(uv + vec2(0.0, px.y));
     vec3 N = normalize(vec3((l.r - r.r) * 7.0 + (l.g - r.g) * 2.5, (d.r - u.r) * 7.0 + (d.g - u.g) * 2.5, 1.0));
     vec3 L0 = normalize(vec3(cos(uLight), sin(uLight), 0.75));
     return clamp((0.3 + max(dot(N, sunDir()), 0.0)) / (0.3 + max(dot(N, L0), 0.0)), 0.5, 2.0);
   }
 `;
 
-const STRAND_VS = /* glsl */ `
+const STRAND_VS = /* glsl */ `#version 300 es
+  precision highp float;
+  precision highp int;
   ${COMMON}
-  attribute vec2 aStrand;
-  attribute vec2 aRoot;
-  attribute vec4 aParam;
-  attribute float aDepth;
-  varying vec2 vRestUv;
-  varying vec2 vDir;
-  varying float vS, vSide, vGust, vSun, vRelight;
+  layout(location = 0) in vec2 aStrand;
+  layout(location = 1) in vec2 aRoot;
+  layout(location = 2) in vec4 aParam;
+  layout(location = 3) in float aDepth;
+  out vec2 vRestUv;
+  out vec2 vDir;
+  out float vS, vSide, vGust, vSun, vRelight;
   const int SEG = ${SEG};
 
   void main() {
-    vec4 m = texture(tMap, aRoot);
+    vec4 m = sampleMap(aRoot);
     vec2 q = isoOf(aRoot), rq = windFrame(q);
 
     vec2 sv = m.ba * 2.0 - 1.0;
-    float th = 0.5 * atan(sv.y, sv.x);
-    vec2 d = vec2(cos(th), sin(th));
-    if (dot(d, uWind) < 0.0) d = -d;
+    float svLen = length(sv);
     float windAng = atan(uWind.y, uWind.x);
-    float combed = length(sv) > 1e-4 ? atan(d.y, d.x) : windAng;
-    float base = mix(windAng + (fract(aParam.z * 0.731) - 0.5) * 0.9, combed, smoothstep(0.04, 0.3, length(sv)));
+    float combed = windAng;
+    if (svLen > 1e-4) {
+      float th = 0.5 * atan(sv.y, sv.x);
+      vec2 d = vec2(cos(th), sin(th));
+      if (dot(d, uWind) < 0.0) d = -d;
+      combed = atan(d.y, d.x);
+    }
+    float base = mix(windAng + (fract(aParam.z * 0.731) - 0.5) * 0.9, combed, smoothstep(0.04, 0.3, svLen));
 
     float sub = pfbm(rq * 2.2 - vec2(8.0 * uT, 0.0), vec2(4.0, 1000.0)) * 2.0 - 1.0;
     float lean = 0.3 * sin(TAU * uT);
@@ -128,7 +159,8 @@ const STRAND_VS = /* glsl */ `
       float s = i == seg ? sHere : (float(i) + 0.5) / float(SEG);
       float wave = sin(TAU * (1.25 * rq.x + 0.3 * rq.y) - TAU * 3.0 * (uT - 0.03 * s) + 2.0 * sub);
       float heading = 0.62 * wave + 0.38 * sub + lean;
-      float bend = clamp(heading * amp + own, -1.45, 1.45) * pow(s, 1.1);
+      float sp = s > 0.0 ? pow(s, 1.1) : 0.0;
+      float bend = clamp(heading * amp + own, -1.45, 1.45) * sp;
       float ra = base + aParam.w * s;
       if (i == seg) { angHere = ra + bend; restHere = ra; break; }
       pos += vec2(cos(ra + bend), sin(ra + bend)) * L / float(SEG);
@@ -157,18 +189,20 @@ const STRAND_VS = /* glsl */ `
 `;
 
 // Single MRT fragment shader outputting both shaded color and doubled-angle direction.
-const STRAND_MRT_FS = /* glsl */ `
+const STRAND_MRT_FS = /* glsl */ `#version 300 es
+  precision highp float;
   ${COMMON}
-  varying vec2 vRestUv;
-  varying vec2 vDir;
-  varying float vS, vSide, vGust, vSun, vRelight;
+  in vec2 vRestUv;
+  in vec2 vDir;
+  in float vS, vSide, vGust, vSun, vRelight;
   layout(location = 0) out vec4 gColor;
   layout(location = 1) out vec4 gDir;
 
   void main() {
     float s = clamp(vS, 0.0, 1.0);
-    vec3 c = toLin(texture(tImg, vRestUv).rgb);
-    c *= mix(0.72, 1.18, pow(s, 0.6)) * (1.0 - 0.22 * vSide * vSide);
+    vec3 c = toLin(texture(tImg, cropUv(vRestUv)).rgb);
+    float sp = s > 0.0 ? pow(s, 0.6) : 0.0;
+    c *= mix(0.72, 1.18, sp) * (1.0 - 0.22 * vSide * vSide);
     c *= mix(1.0, vRelight, 0.7) * poolTint(vSun);
 
     vec3 T = normalize(vec3(vDir, 0.55));
@@ -185,26 +219,37 @@ const STRAND_MRT_FS = /* glsl */ `
   }
 `;
 
-const GROUND_MRT_FS = /* glsl */ `
+const GROUND_VS = /* glsl */ `#version 300 es
+  precision highp float;
+  out vec2 vUv;
+  void main() {
+    vec2 p = vec2(float((gl_VertexID & 1) << 2) - 1.0, float((gl_VertexID & 2) << 1) - 1.0);
+    vUv = p * 0.5 + 0.5;
+    gl_Position = vec4(p, 0.999, 1.0);
+  }
+`;
+
+const GROUND_MRT_FS = /* glsl */ `#version 300 es
+  precision highp float;
   ${COMMON}
-  varying vec2 vUv;
+  in vec2 vUv;
   layout(location = 0) out vec4 gColor;
   layout(location = 1) out vec4 gDir;
 
   void main() {
-    vec3 c = toLin(textureLod(tImg, vUv, 1.5).rgb) * 0.62;
+    vec3 c = toLin(textureLod(tImg, cropUv(vUv), 1.5).rgb) * 0.62;
     c *= poolTint(sunPool(windFrame(isoOf(vUv))));
     gColor = vec4(c, 1.0);
     gDir = vec4(0.0, 0.0, 0.0, 0.0);
   }
 `;
 
-export const QUAD_VS =
-  "varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.999, 1.0); }";
-
 export interface FieldOptions {
-  image: HTMLImageElement | HTMLCanvasElement;
-  maps: DerivedMaps;
+  photoTex: WebGLTexture;
+  mapTex: WebGLTexture;
+  mapTexWidth: number;
+  crop: readonly [number, number, number, number];
+  tint: readonly [number, number, number];
   fieldWidth: number;
   fieldHeight: number;
   outputWidth: number;
@@ -216,47 +261,86 @@ export interface FieldOptions {
 }
 
 export interface StrandField {
-  scene: THREE.Scene;
-  camera: THREE.OrthographicCamera;
   count: number;
-  update: (t: number) => void;
+  render: (t: number) => void;
   dispose: () => void;
 }
 
-function strandGeometry(
-  rand: () => number,
-  fieldW: number,
-  fieldH: number,
-  outputW: number,
-  outputH: number,
-  targetStrands: number,
+function createBuffer(
+  gl: WebGL2RenderingContext,
+  target: number,
+  data: ArrayBufferView,
+): WebGLBuffer {
+  const buf = gl.createBuffer();
+  if (!buf) {
+    throw new Error("Could not allocate WebGL2 buffer");
+  }
+  gl.bindBuffer(target, buf);
+  gl.bufferData(target, data, gl.STATIC_DRAW);
+  return buf;
+}
+
+function setStaticUniforms(
+  gl: WebGL2RenderingContext,
+  program: WebGLProgram,
+  opts: FieldOptions,
 ) {
+  gl.useProgram(program);
+  gl.uniform1i(gl.getUniformLocation(program, "tImg"), 0);
+  gl.uniform1i(gl.getUniformLocation(program, "tMap"), 1);
+  gl.uniform2f(gl.getUniformLocation(program, "uRes"), opts.fieldWidth, opts.fieldHeight);
+  gl.uniform2f(gl.getUniformLocation(program, "uWind"), Math.cos(opts.wind), Math.sin(opts.wind));
+  gl.uniform3f(
+    gl.getUniformLocation(program, "uSheen"),
+    opts.tint[0] * 0.36,
+    opts.tint[1] * 0.36,
+    opts.tint[2] * 0.36,
+  );
+  gl.uniform4f(
+    gl.getUniformLocation(program, "uCrop"),
+    opts.crop[0],
+    opts.crop[1],
+    opts.crop[2],
+    opts.crop[3],
+  );
+  gl.uniform1f(gl.getUniformLocation(program, "uMapHalfTexel"), 0.5 / opts.mapTexWidth);
+  gl.uniform1f(gl.getUniformLocation(program, "uLight"), opts.light);
+  gl.uniform1f(gl.getUniformLocation(program, "uAmp"), opts.amp);
+}
+
+export function buildField(gl: WebGL2RenderingContext, opts: FieldOptions): StrandField {
+  const { fieldWidth: W, fieldHeight: H, outputWidth, outputHeight, targetStrands } = opts;
   const count = Math.max(6000, Math.round(targetStrands));
-  const fieldScale = fieldW / Math.max(1, outputW);
-  const screenScale = Math.sqrt((outputW * outputH) / (REF_W * REF_H));
-  const refCountAtOutput = (REF_STRANDS * (outputW * outputH)) / (REF_W * REF_H);
+  const fieldScale = W / Math.max(1, outputWidth);
+  const screenScale = Math.sqrt((outputWidth * outputHeight) / (REF_W * REF_H));
+  const refCountAtOutput = (REF_STRANDS * (outputWidth * outputHeight)) / (REF_W * REF_H);
   const widthBoost = Math.min(2.15, Math.max(1.0, Math.sqrt(refCountAtOutput / count) * 0.72));
 
-  const base: number[] = [];
+  const rand = mulberry32(640);
+  const base = new Float32Array((SEG + 1) * 4);
   for (let i = 0; i <= SEG; i += 1) {
-    base.push(-1, i, 1, i);
+    base[i * 4] = -1;
+    base[i * 4 + 1] = i;
+    base[i * 4 + 2] = 1;
+    base[i * 4 + 3] = i;
   }
-  const index: number[] = [];
+  const index = new Uint16Array(SEG * 6);
   for (let i = 0; i < SEG; i += 1) {
     const a = i * 2;
-    index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    const o = i * 6;
+    index[o] = a;
+    index[o + 1] = a + 1;
+    index[o + 2] = a + 2;
+    index[o + 3] = a + 1;
+    index[o + 4] = a + 3;
+    index[o + 5] = a + 2;
   }
-
-  const geo = new THREE.InstancedBufferGeometry();
-  geo.setIndex(index);
-  geo.setAttribute("aStrand", new THREE.Float32BufferAttribute(base, 2));
-  geo.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array((SEG + 1) * 2 * 3), 3));
 
   const root = new Float32Array(count * 2);
   const param = new Float32Array(count * 4);
   const depth = new Float32Array(count);
 
-  const cols = Math.ceil(Math.sqrt(count * (fieldW / fieldH)));
+  const cols = Math.ceil(Math.sqrt(count * (W / H)));
   const rows = Math.ceil(count / cols);
   const lengthScale = screenScale * fieldScale;
   const widthScale = screenScale * fieldScale * widthBoost;
@@ -273,77 +357,107 @@ function strandGeometry(
     depth[i] = rand();
   }
 
-  geo.setAttribute("aRoot", new THREE.InstancedBufferAttribute(root, 2));
-  geo.setAttribute("aParam", new THREE.InstancedBufferAttribute(param, 4));
-  geo.setAttribute("aDepth", new THREE.InstancedBufferAttribute(depth, 1));
-  geo.instanceCount = count;
+  let groundProg: WebGLProgram | null = null;
+  let strandProg: WebGLProgram | null = null;
+  let groundVao: WebGLVertexArrayObject | null = null;
+  let strandVao: WebGLVertexArrayObject | null = null;
+  const buffers: WebGLBuffer[] = [];
 
-  return { geo, count };
-}
-
-export function buildField(opts: FieldOptions): StrandField {
-  const { fieldWidth: W, fieldHeight: H, outputWidth, outputHeight } = opts;
-  const photo = new THREE.Texture(opts.image);
-  photo.colorSpace = THREE.NoColorSpace;
-  photo.minFilter = THREE.LinearMipmapLinearFilter;
-  photo.magFilter = THREE.LinearFilter;
-  photo.generateMipmaps = true;
-  photo.needsUpdate = true;
-
-  const uniforms = {
-    tImg: { value: photo },
-    tMap: { value: opts.maps.tex },
-    uRes: { value: new THREE.Vector2(W, H) },
-    uT: { value: 0 },
-    uWind: { value: new THREE.Vector2(Math.cos(opts.wind), Math.sin(opts.wind)) },
-    uLight: { value: opts.light },
-    uAmp: { value: opts.amp },
-    uSheen: { value: new THREE.Vector3(...opts.maps.tint).multiplyScalar(0.36) },
+  const dispose = () => {
+    gl.bindVertexArray(null);
+    for (const b of buffers) {
+      gl.deleteBuffer(b);
+    }
+    buffers.length = 0;
+    if (strandVao) gl.deleteVertexArray(strandVao);
+    if (groundVao) gl.deleteVertexArray(groundVao);
+    if (strandProg) gl.deleteProgram(strandProg);
+    if (groundProg) gl.deleteProgram(groundProg);
+    strandVao = null;
+    groundVao = null;
+    strandProg = null;
+    groundProg = null;
   };
 
-  const scene = new THREE.Scene();
-  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  try {
+    groundProg = createProgram(gl, GROUND_VS, GROUND_MRT_FS);
+    strandProg = createProgram(gl, STRAND_VS, STRAND_MRT_FS);
+    setStaticUniforms(gl, groundProg, opts);
+    setStaticUniforms(gl, strandProg, opts);
 
-  const groundGeo = new THREE.PlaneGeometry(2, 2);
-  const groundMat = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader: QUAD_VS,
-    fragmentShader: GROUND_MRT_FS,
-    glslVersion: THREE.GLSL3,
-    depthWrite: false,
-  });
-  const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.renderOrder = -1;
-  ground.frustumCulled = false;
+    groundVao = gl.createVertexArray();
+    strandVao = gl.createVertexArray();
+    if (!groundVao || !strandVao) {
+      throw new Error("Could not allocate WebGL2 vertex array objects");
+    }
 
-  const strandMat = new THREE.ShaderMaterial({
-    uniforms,
-    vertexShader: STRAND_VS,
-    fragmentShader: STRAND_MRT_FS,
-    glslVersion: THREE.GLSL3,
-    side: THREE.DoubleSide,
-  });
+    gl.bindVertexArray(strandVao);
+    const indexBuf = createBuffer(gl, gl.ELEMENT_ARRAY_BUFFER, index);
+    buffers.push(indexBuf);
 
-  const { geo, count } = strandGeometry(mulberry32(640), W, H, outputWidth, outputHeight, opts.targetStrands);
-  const strands = new THREE.Mesh(geo, strandMat);
-  strands.frustumCulled = false;
+    const baseBuf = createBuffer(gl, gl.ARRAY_BUFFER, base);
+    buffers.push(baseBuf);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(0, 0);
 
-  scene.add(ground);
-  scene.add(strands);
+    const rootBuf = createBuffer(gl, gl.ARRAY_BUFFER, root);
+    buffers.push(rootBuf);
+    gl.enableVertexAttribArray(1);
+    gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(1, 1);
 
-  return {
-    scene,
-    camera,
-    count,
-    update: (t: number) => {
-      uniforms.uT.value = t;
-    },
-    dispose: () => {
-      photo.dispose();
-      groundGeo.dispose();
-      groundMat.dispose();
-      geo.dispose();
-      strandMat.dispose();
-    },
-  };
+    const paramBuf = createBuffer(gl, gl.ARRAY_BUFFER, param);
+    buffers.push(paramBuf);
+    gl.enableVertexAttribArray(2);
+    gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(2, 1);
+
+    const depthBuf = createBuffer(gl, gl.ARRAY_BUFFER, depth);
+    buffers.push(depthBuf);
+    gl.enableVertexAttribArray(3);
+    gl.vertexAttribPointer(3, 1, gl.FLOAT, false, 0, 0);
+    gl.vertexAttribDivisor(3, 1);
+
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  } catch (err) {
+    dispose();
+    throw err;
+  }
+
+  const groundTLoc = gl.getUniformLocation(groundProg, "uT");
+  const strandTLoc = gl.getUniformLocation(strandProg, "uT");
+  const indexCount = SEG * 6;
+
+  function render(t: number) {
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, opts.photoTex);
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, opts.mapTex);
+
+    // 1. Ground undergrowth pass (depthWrite = false)
+    gl.disable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.useProgram(groundProg);
+    gl.uniform1f(groundTLoc, t);
+    gl.bindVertexArray(groundVao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+    // 2. Instanced grass strands (depth-tested, double-sided)
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.useProgram(strandProg);
+    gl.uniform1f(strandTLoc, t);
+    gl.bindVertexArray(strandVao);
+    gl.drawElementsInstanced(gl.TRIANGLES, indexCount, gl.UNSIGNED_SHORT, 0, count);
+
+    gl.bindVertexArray(null);
+  }
+
+  return { count, render, dispose };
 }
