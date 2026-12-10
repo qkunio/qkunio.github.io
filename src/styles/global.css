@@ -324,6 +324,14 @@ a {
   color: var(--text);
 }
 
+.project-highlights {
+  margin: 0;
+  padding-left: 1.15em;
+  display: grid;
+  gap: 6px;
+  color: var(--text-dim);
+}
+
 .tag-list {
   list-style: none;
   padding: 0;
