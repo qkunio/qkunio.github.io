@@ -311,7 +311,6 @@ a {
 .project-logo {
   width: 36px;
   height: 36px;
-  background: #ffffff;
   object-fit: cover;
   border-radius: 10px;
   flex-shrink: 0;
