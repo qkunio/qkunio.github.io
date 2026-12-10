@@ -12,6 +12,7 @@ export type ProjectEntry = {
   status: string;
   tagline: string;
   summary: string;
+  highlights?: string[];
   tags: string[];
 };
 

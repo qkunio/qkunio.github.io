@@ -679,6 +679,13 @@ function App() {
                     </div>
                     <p className="project-tagline">{project.tagline}</p>
                     <p>{project.summary}</p>
+                    {project.highlights && project.highlights.length > 0 ? (
+                      <ul className="project-highlights">
+                        {project.highlights.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
+                    ) : null}
                     <ul className="tag-list">
                       {project.tags.map((tag) => (
                         <li key={tag}>{tag}</li>
@@ -742,7 +749,7 @@ function App() {
                     />
                   </svg>
                 </span>
-                <span className="contact-meta-text">Made this page with love | ©2026 Qinkun</span>
+                <span className="contact-meta-text">Made this page with love | ©2026 Qinkun W</span>
               </div>
             </div>
           </section>
