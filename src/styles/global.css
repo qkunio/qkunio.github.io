@@ -243,18 +243,18 @@ a {
 
 .timeline-list {
   display: grid;
-  gap: 20px;
+  gap: 36px;
 }
 
 .timeline-item {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  padding: 14px 0;
+  padding: 12px 0;
 }
 
 .timeline-body {
   display: grid;
-  gap: 10px;
+  gap: 12px;
 }
 
 .timeline-body-inline {
@@ -608,13 +608,13 @@ a {
   }
 
   .timeline-list {
-    gap: 14px;
+    gap: 32px;
   }
 
   .timeline-item {
     grid-template-columns: 1fr;
     gap: 8px;
-    padding: 0;
+    padding: 4px 0;
     border-radius: 0;
   }
 
