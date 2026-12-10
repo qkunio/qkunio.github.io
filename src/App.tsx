@@ -656,9 +656,11 @@ function App() {
                         />
                       ) : null}
                       <h2>{entry.company}</h2>
+                      <span className="internship-role">{entry.role}</span>
                     </div>
-                    <p>{entry.role}</p>
-                    <p>{entry.summary}</p>
+                    <ul className="item-points">
+                      <li>{entry.summary}</li>
+                    </ul>
                   </div>
                 </article>
               ))}
@@ -693,14 +695,12 @@ function App() {
                         </a>
                       ) : null}
                     </div>
-                    <p>{project.summary}</p>
-                    {project.highlights && project.highlights.length > 0 ? (
-                      <ul className="project-highlights">
-                        {project.highlights.map((item) => (
-                          <li key={item}>{item}</li>
-                        ))}
-                      </ul>
-                    ) : null}
+                    <ul className="item-points">
+                      <li>{project.summary}</li>
+                      {project.highlights?.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
                   </div>
                 </article>
               ))}

@@ -289,7 +289,13 @@ a {
 .project-title {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.internship-role {
+  font-size: 0.9rem;
+  color: var(--text-faint);
 }
 
 .company-logo {
@@ -342,7 +348,7 @@ a {
   transform: scale(0.97);
 }
 
-.project-highlights {
+.item-points {
   margin: 0;
   padding-left: 1.15em;
   display: grid;
