@@ -31,7 +31,7 @@ export const profile: Profile = {
         "AppStore 大陆区软件与开发工具 最高排名 #28，进 5 国排行榜前200",
         "累计用户2000+",
       ],
-      logo: "/projects/mooncode.png",
+      logo: "/projects/mooncode.webp",
       link: "https://apps.apple.com/cn/app/kimicode-mobile/id6813777141",
     },
     {
