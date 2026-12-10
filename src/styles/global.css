@@ -4,8 +4,8 @@
   line-height: 1.6;
   font-weight: 400;
   color: #ffffff;
-  background: #080d07;
-  --bg: #080d07;
+  background: #000000;
+  --bg: #000000;
   --surface: #0f160d;
   --surface-hover: #172114;
   --primary: #ffffff;
@@ -63,6 +63,20 @@ a {
   position: relative;
   min-height: 100vh;
   isolation: isolate;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 720ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.page-root.is-ready {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-root {
+    transition: opacity 220ms ease;
+  }
 }
 
 .page-background,
@@ -90,36 +104,6 @@ a {
       rgba(5, 10, 4, 0.42) 80%,
       rgba(5, 10, 4, 0.68) 100%
     );
-}
-
-.living-ascii-background,
-.living-ascii-canvas {
-  width: 100%;
-  height: 100%;
-}
-
-.living-ascii-background {
-  opacity: 0;
-  transition: opacity 420ms ease;
-  background-color: var(--bg);
-}
-
-.living-ascii-background.is-ready {
-  opacity: 1;
-}
-
-.living-ascii-background.is-fallback {
-  background-image: url("/images/grass.webp");
-  background-size: cover;
-  background-position: center;
-  filter: brightness(0.75) saturate(0.95);
-}
-
-.living-ascii-canvas {
-  display: block;
-  opacity: 0.92;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
 }
 
 .layout-shell {

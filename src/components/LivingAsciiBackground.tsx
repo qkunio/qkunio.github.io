@@ -52,8 +52,14 @@ function computeRenderConfig(viewportWidth: number, viewportHeight: number) {
   };
 }
 
-export function LivingAsciiBackground() {
+export interface LivingAsciiBackgroundProps {
+  onReady?: () => void;
+}
+
+export function LivingAsciiBackground({ onReady }: LivingAsciiBackgroundProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const onReadyRef = useRef(onReady);
+  onReadyRef.current = onReady;
   const [useStaticFallback, setUseStaticFallback] = useState(false);
 
   useEffect(() => {
@@ -66,15 +72,23 @@ export function LivingAsciiBackground() {
     let engine: LivingAsciiEngine | null = null;
     let activeCanvas: HTMLCanvasElement | null = null;
     let rafId = 0;
-    let fadeRafId = 0;
+    let readyRafId = 0;
     let paceTimer = 0;
     let resizeTimer = 0;
     let elapsedMs = 0;
     let lastTickTime = 0;
     let isContextLost = false;
-    let hasRenderedOnce = false;
+    let hasNotifiedReady = false;
     let sourceImage: HTMLImageElement | null = null;
     let mapImage: HTMLImageElement | null = null;
+
+    const notifyReady = () => {
+      if (cancelled || hasNotifiedReady) {
+        return;
+      }
+      hasNotifiedReady = true;
+      onReadyRef.current?.();
+    };
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let prefersReducedMotion = motionQuery.matches;
@@ -180,10 +194,7 @@ export function LivingAsciiBackground() {
 
       const config = computeRenderConfig(vw, vh);
       const nextCanvas = document.createElement("canvas");
-      const immediateReveal = hasRenderedOnce;
-      nextCanvas.className = immediateReveal
-        ? "living-ascii-canvas is-ready"
-        : "living-ascii-canvas";
+      nextCanvas.className = "living-ascii-canvas";
 
       try {
         const nextEngine = createLivingAsciiEngine(nextCanvas, img, map, {
@@ -208,24 +219,21 @@ export function LivingAsciiBackground() {
         mount.replaceChildren(nextCanvas);
         engine = nextEngine;
         activeCanvas = nextCanvas;
-        hasRenderedOnce = true;
 
         detachCanvasListeners(prevCanvas);
         prevEngine?.dispose();
 
         setUseStaticFallback(false);
 
-        if (!immediateReveal) {
-          // Ensure initial opacity: 0 is committed before starting the crossfade.
-          void nextCanvas.getBoundingClientRect();
-          if (fadeRafId) {
-            window.cancelAnimationFrame(fadeRafId);
+        if (!hasNotifiedReady) {
+          if (readyRafId) {
+            window.cancelAnimationFrame(readyRafId);
           }
-          fadeRafId = window.requestAnimationFrame(() => {
-            fadeRafId = 0;
-            if (!cancelled && activeCanvas === nextCanvas) {
-              nextCanvas.classList.add("is-ready");
-            }
+          // Wait one animation frame so the rendered WebGL2 canvas is composited
+          // before fading in the full page.
+          readyRafId = window.requestAnimationFrame(() => {
+            readyRafId = 0;
+            notifyReady();
           });
         }
 
@@ -233,6 +241,7 @@ export function LivingAsciiBackground() {
       } catch (err) {
         console.warn("LivingAsciiBackground WebGL2 initialization failed, falling back to static image:", err);
         setUseStaticFallback(true);
+        notifyReady();
       }
     };
 
@@ -281,15 +290,16 @@ export function LivingAsciiBackground() {
         console.warn("LivingAsciiBackground asset load failed:", err);
         if (!cancelled) {
           setUseStaticFallback(true);
+          notifyReady();
         }
       });
 
     return () => {
       cancelled = true;
       stopLoop();
-      if (fadeRafId) {
-        window.cancelAnimationFrame(fadeRafId);
-        fadeRafId = 0;
+      if (readyRafId) {
+        window.cancelAnimationFrame(readyRafId);
+        readyRafId = 0;
       }
       window.clearTimeout(resizeTimer);
       window.removeEventListener("resize", handleResize);

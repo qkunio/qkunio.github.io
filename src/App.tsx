@@ -68,8 +68,11 @@ function canSectionScrollVertically(
   return section.scrollTop > SCROLL_BOUNDARY_TOLERANCE;
 }
 
+const PAGE_REVEAL_FALLBACK_MS = 3500;
+
 function App() {
   const [activeSection, setActiveSection] = useState<SectionId>("about");
+  const [isPageReady, setIsPageReady] = useState(false);
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia(MOBILE_MEDIA_QUERY).matches : false,
   );
@@ -80,6 +83,24 @@ function App() {
   const animatingTargetIndexRef = useRef<number | null>(null);
 
   activeSectionRef.current = activeSection;
+
+  const handleBackgroundReady = useCallback(() => {
+    setIsPageReady(true);
+  }, []);
+
+  useEffect(() => {
+    if (isPageReady) {
+      return;
+    }
+
+    const fallbackTimer = window.setTimeout(() => {
+      setIsPageReady(true);
+    }, PAGE_REVEAL_FALLBACK_MS);
+
+    return () => {
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [isPageReady]);
 
   const restoreMobileSnapStyles = useCallback((content: HTMLElement) => {
     content.style.scrollSnapType = "";
@@ -580,9 +601,9 @@ function App() {
   };
 
   return (
-    <div className="page-root" ref={pageRootRef}>
+    <div className={`page-root${isPageReady ? " is-ready" : ""}`} ref={pageRootRef}>
       <div className="page-background" aria-hidden="true">
-        <LivingAsciiBackground />
+        <LivingAsciiBackground onReady={handleBackgroundReady} />
       </div>
       <div className="page-background-scrim" aria-hidden="true" />
 
