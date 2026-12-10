@@ -684,7 +684,16 @@ function App() {
                         ) : null}
                         <h2>{project.name}</h2>
                       </div>
-                      <span>{project.status}</span>
+                      {project.link ? (
+                        <a
+                          className="project-cta"
+                          href={project.link}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          点击体验
+                        </a>
+                      ) : null}
                     </div>
                     <p className="project-tagline">{project.tagline}</p>
                     <p>{project.summary}</p>
@@ -695,11 +704,6 @@ function App() {
                         ))}
                       </ul>
                     ) : null}
-                    <ul className="tag-list">
-                      {project.tags.map((tag) => (
-                        <li key={tag}>{tag}</li>
-                      ))}
-                    </ul>
                   </div>
                 </article>
               ))}
