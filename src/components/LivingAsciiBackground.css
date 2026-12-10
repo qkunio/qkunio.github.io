@@ -1,51 +1,31 @@
 /*
- * Instant dark-moss poster backdrop (0 ms non-black first paint) and smooth
- * crossfade for the native WebGL2 Living ASCII canvas.
- *
- * Selectors intentionally include `.page-background` so they supersede the
- * legacy opacity rules in global.css regardless of stylesheet import order.
+ * Living ASCII WebGL2 canvas styling.
+ * Page-level reveal is coordinated by `.page-root.is-ready` so the complete
+ * page fades in together from a pure black screen once frame 0 is rendered.
  */
 
-.page-background > .living-ascii-background {
-  --living-ascii-poster: url("data:image/webp;base64,UklGRhACAABXRUJQVlA4IAQCAADQFgCdASpAAGkAPplCmUmlpCKkOjN+YLATCUAZxghhsC3zHjzAdQDU9iaK9PEAjMGuOQ19Gd5M7wLVn1mNrkPjgeI9KQGTRsK4UmxlqszgcPh/y8bffns6+ug3YPj8Hm5809iuPuSrNFtMrddcLC1Rc4n1AqFXtMb1XrCDawJl6Or+YThYS8HsOHcfFIWPbfsCiVWnsE6dBDyejAMCd7PkxReMGKBAGzitehA95xLGuz3Ub2UW6uMGP2U5+0deoADwngO1mgtfD1Nf/ZxxM6Z5hj85yFn5qyCek2WtI6WSpoic3/RJKW+fyt5mM/hNpcGORPAr9ZyAg3OX/SE3rcVU5cw9rquRU/Ubviu6y2nJwE+TLzD37mJJm3R/bVAVbmZ0pB5Omi/38PF67kJtHceI0VnAowGXxMThfdyqL2BESfC8d+cshXWABUwW5roa8/01aht2yOoq+uUwPwcdx+iFf9yqdQow0Vr36MS/0RDHjHkwpQkU+OUmwUAkjUnmqnh5Uj+1zniQmKW0yx9hM2ABRaB9YdF3PW/u1Ef3nPg/EbjS495GarfqpUcQWrT9F2ZDr/7yJ0Hd5oY5V1syjMTbMKSd6j7OtmxjYu1oGuJ3nsD2ViKIop0weofofF5XnNWhWV0BGMOu2QNjatypG5uhko2n9EmC2wNkEqrobDG8/wmMAAA=");
-  position: relative;
+.living-ascii-background,
+.living-ascii-canvas {
   width: 100%;
   height: 100%;
-  opacity: 1;
-  transition: none;
-  background-color: #131f0f;
-  background-image:
-    var(--living-ascii-poster),
-    linear-gradient(155deg, #1b2c13 0%, #0f1a0b 52%, #172710 100%);
+}
+
+.living-ascii-background {
+  position: relative;
+  background-color: #000000;
+}
+
+.living-ascii-background.is-fallback {
+  background-image: url("/images/grass.webp");
   background-size: cover;
   background-position: 50% 48%;
   background-repeat: no-repeat;
-}
-
-.page-background > .living-ascii-background.is-fallback {
-  background-image: url("/images/grass.webp"), var(--living-ascii-poster);
-  background-size: cover;
-  background-position: 50% 48%;
   filter: brightness(0.75) saturate(0.95);
 }
 
-.page-background .living-ascii-background .living-ascii-canvas {
+.living-ascii-canvas {
   display: block;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  transition: opacity 260ms ease-out;
-  will-change: opacity;
+  opacity: 0.92;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
-}
-
-.page-background .living-ascii-background .living-ascii-canvas.is-ready {
-  opacity: 0.92;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .page-background .living-ascii-background .living-ascii-canvas {
-    transition: opacity 120ms ease-out;
-  }
 }
