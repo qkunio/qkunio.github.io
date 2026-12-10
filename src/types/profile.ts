@@ -1,15 +1,12 @@
 export type InternshipEntry = {
   company: string;
   role: string;
-  period: string;
   summary: string;
   logo?: string;
 };
 
 export type ProjectEntry = {
   name: string;
-  period: string;
-  tagline: string;
   summary: string;
   highlights?: string[];
   logo?: string;
