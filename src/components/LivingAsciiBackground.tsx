@@ -1,13 +1,25 @@
 import { useEffect, useRef, useState } from "react";
-import type { LivingAsciiEngine } from "../lib/livingAscii/engine";
-
-const GRASS_IMAGE_URL = "/images/grass.webp";
+import {
+  createLivingAsciiEngine,
+  type LivingAsciiEngine,
+} from "../lib/livingAscii/engine";
+import { GRASS_IMAGE_URL, GRASS_MAP_URL } from "../lib/livingAscii/grassMeta";
+import "./LivingAsciiBackground.css";
 
 function loadImage(url: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.decoding = "async";
-    img.onload = () => resolve(img);
+    img.onload = () => {
+      if (typeof img.decode === "function") {
+        img.decode().then(
+          () => resolve(img),
+          () => resolve(img),
+        );
+      } else {
+        resolve(img);
+      }
+    };
     img.onerror = () => reject(new Error(`Could not load image: ${url}`));
     img.src = url;
   });
@@ -42,7 +54,6 @@ function computeRenderConfig(viewportWidth: number, viewportHeight: number) {
 
 export function LivingAsciiBackground() {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const [isReady, setIsReady] = useState(false);
   const [useStaticFallback, setUseStaticFallback] = useState(false);
 
   useEffect(() => {
@@ -55,13 +66,15 @@ export function LivingAsciiBackground() {
     let engine: LivingAsciiEngine | null = null;
     let activeCanvas: HTMLCanvasElement | null = null;
     let rafId = 0;
+    let fadeRafId = 0;
     let paceTimer = 0;
     let resizeTimer = 0;
     let elapsedMs = 0;
     let lastTickTime = 0;
     let isContextLost = false;
+    let hasRenderedOnce = false;
     let sourceImage: HTMLImageElement | null = null;
-    let createEngineFn: typeof import("../lib/livingAscii/engine").createLivingAsciiEngine | null = null;
+    let mapImage: HTMLImageElement | null = null;
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let prefersReducedMotion = motionQuery.matches;
@@ -146,8 +159,8 @@ export function LivingAsciiBackground() {
 
     const handleContextRestored = () => {
       isContextLost = false;
-      if (!cancelled && sourceImage) {
-        rebuildEngine(sourceImage);
+      if (!cancelled && sourceImage && mapImage) {
+        rebuildEngine(sourceImage, mapImage);
       }
     };
 
@@ -157,8 +170,8 @@ export function LivingAsciiBackground() {
       canvas.removeEventListener("webglcontextrestored", handleContextRestored);
     };
 
-    const rebuildEngine = (img: HTMLImageElement) => {
-      if (cancelled || !createEngineFn) return;
+    const rebuildEngine = (img: HTMLImageElement, map: HTMLImageElement) => {
+      if (cancelled) return;
 
       const vw = window.innerWidth;
       const vh = window.innerHeight;
@@ -167,10 +180,13 @@ export function LivingAsciiBackground() {
 
       const config = computeRenderConfig(vw, vh);
       const nextCanvas = document.createElement("canvas");
-      nextCanvas.className = "living-ascii-canvas";
+      const immediateReveal = hasRenderedOnce;
+      nextCanvas.className = immediateReveal
+        ? "living-ascii-canvas is-ready"
+        : "living-ascii-canvas";
 
       try {
-        const nextEngine = createEngineFn(nextCanvas, img, {
+        const nextEngine = createLivingAsciiEngine(nextCanvas, img, map, {
           width: config.width,
           height: config.height,
           focus: [0.5, 0.48],
@@ -192,27 +208,36 @@ export function LivingAsciiBackground() {
         mount.replaceChildren(nextCanvas);
         engine = nextEngine;
         activeCanvas = nextCanvas;
+        hasRenderedOnce = true;
 
         detachCanvasListeners(prevCanvas);
         prevEngine?.dispose();
 
         setUseStaticFallback(false);
-        window.requestAnimationFrame(() => {
-          if (!cancelled) {
-            setIsReady(true);
+
+        if (!immediateReveal) {
+          // Ensure initial opacity: 0 is committed before starting the crossfade.
+          void nextCanvas.getBoundingClientRect();
+          if (fadeRafId) {
+            window.cancelAnimationFrame(fadeRafId);
           }
-        });
+          fadeRafId = window.requestAnimationFrame(() => {
+            fadeRafId = 0;
+            if (!cancelled && activeCanvas === nextCanvas) {
+              nextCanvas.classList.add("is-ready");
+            }
+          });
+        }
 
         startLoop();
       } catch (err) {
-        console.warn("LivingAsciiBackground WebGL initialization failed, falling back to static image:", err);
+        console.warn("LivingAsciiBackground WebGL2 initialization failed, falling back to static image:", err);
         setUseStaticFallback(true);
-        setIsReady(true);
       }
     };
 
     const handleResize = () => {
-      if (cancelled || !sourceImage) return;
+      if (cancelled || !sourceImage || !mapImage) return;
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       if (vw === lastViewportW && Math.abs(vh - lastViewportH) < 120) {
@@ -220,8 +245,8 @@ export function LivingAsciiBackground() {
       }
       window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => {
-        if (!cancelled && sourceImage) {
-          rebuildEngine(sourceImage);
+        if (!cancelled && sourceImage && mapImage) {
+          rebuildEngine(sourceImage, mapImage);
         }
       }, 220);
     };
@@ -236,8 +261,8 @@ export function LivingAsciiBackground() {
 
     const handleMotionChange = (event: MediaQueryListEvent) => {
       prefersReducedMotion = event.matches;
-      if (!cancelled && sourceImage) {
-        rebuildEngine(sourceImage);
+      if (!cancelled && sourceImage && mapImage) {
+        rebuildEngine(sourceImage, mapImage);
       }
     };
 
@@ -245,24 +270,27 @@ export function LivingAsciiBackground() {
     document.addEventListener("visibilitychange", handleVisibilityChange);
     motionQuery.addEventListener("change", handleMotionChange);
 
-    Promise.all([loadImage(GRASS_IMAGE_URL), import("../lib/livingAscii/engine")])
-      .then(([img, engineModule]) => {
+    Promise.all([loadImage(GRASS_IMAGE_URL), loadImage(GRASS_MAP_URL)])
+      .then(([img, map]) => {
         if (cancelled) return;
         sourceImage = img;
-        createEngineFn = engineModule.createLivingAsciiEngine;
-        rebuildEngine(img);
+        mapImage = map;
+        rebuildEngine(img, map);
       })
       .catch((err) => {
-        console.warn("LivingAsciiBackground initialization failed:", err);
+        console.warn("LivingAsciiBackground asset load failed:", err);
         if (!cancelled) {
           setUseStaticFallback(true);
-          setIsReady(true);
         }
       });
 
     return () => {
       cancelled = true;
       stopLoop();
+      if (fadeRafId) {
+        window.cancelAnimationFrame(fadeRafId);
+        fadeRafId = 0;
+      }
       window.clearTimeout(resizeTimer);
       window.removeEventListener("resize", handleResize);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
@@ -277,9 +305,7 @@ export function LivingAsciiBackground() {
 
   return (
     <div
-      className={`living-ascii-background${isReady ? " is-ready" : ""}${
-        useStaticFallback ? " is-fallback" : ""
-      }`}
+      className={`living-ascii-background${useStaticFallback ? " is-fallback" : ""}`}
       ref={mountRef}
     />
   );

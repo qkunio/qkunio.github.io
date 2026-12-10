@@ -1,6 +1,16 @@
-import { useEffect, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { LivingAsciiBackground } from "./components/LivingAsciiBackground";
 import { profile } from "./data/profile";
+
+const MOBILE_MEDIA_QUERY = "(max-width: 960px)";
+const AXIS_LOCK_THRESHOLD = 8;
+const VERTICAL_SCRUB_MULTIPLIER = 1.15;
+const SWIPE_DISTANCE_THRESHOLD = 36;
+const SWIPE_VELOCITY_THRESHOLD = 0.35;
+const SWIPE_MIN_FLICK_DISTANCE = 14;
+const WHEEL_DELTA_THRESHOLD = 8;
+const WHEEL_FLIP_COOLDOWN_MS = 420;
+const SCROLL_BOUNDARY_TOLERANCE = 2;
 
 const sections = [
   { id: "about", label: "About" },
@@ -9,18 +19,162 @@ const sections = [
   { id: "contact", label: "Contact" },
 ] as const;
 
+type SectionId = (typeof sections)[number]["id"];
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
+
+function getSectionElements(): HTMLElement[] {
+  return sections
+    .map((section) => document.getElementById(section.id))
+    .filter((element): element is HTMLElement => element !== null);
+}
+
+function getClosestSectionIndex(scrollLeft: number, sectionElements: HTMLElement[]): number {
+  let closestIndex = 0;
+  let closestDistance = Number.POSITIVE_INFINITY;
+
+  for (let i = 0; i < sectionElements.length; i += 1) {
+    const distance = Math.abs(sectionElements[i].offsetLeft - scrollLeft);
+    if (distance < closestDistance) {
+      closestDistance = distance;
+      closestIndex = i;
+    }
+  }
+
+  return closestIndex;
+}
+
+function canSectionScrollVertically(
+  section: HTMLElement | undefined,
+  direction: "up" | "down",
+): boolean {
+  if (!section) {
+    return false;
+  }
+
+  if (section.scrollHeight <= section.clientHeight + SCROLL_BOUNDARY_TOLERANCE) {
+    return false;
+  }
+
+  if (direction === "down") {
+    return (
+      section.scrollTop + section.clientHeight <
+      section.scrollHeight - SCROLL_BOUNDARY_TOLERANCE
+    );
+  }
+
+  return section.scrollTop > SCROLL_BOUNDARY_TOLERANCE;
+}
+
 function App() {
-  const [activeSection, setActiveSection] = useState<(typeof sections)[number]["id"]>("about");
+  const [activeSection, setActiveSection] = useState<SectionId>("about");
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== "undefined" ? window.matchMedia(MOBILE_MEDIA_QUERY).matches : false,
+  );
+  const activeSectionRef = useRef<SectionId>("about");
+  const pageRootRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLElement | null>(null);
+  const scrollAnimFrameRef = useRef(0);
+  const animatingTargetIndexRef = useRef<number | null>(null);
+
+  activeSectionRef.current = activeSection;
+
+  const restoreMobileSnapStyles = useCallback((content: HTMLElement) => {
+    content.style.scrollSnapType = "";
+    content.style.scrollBehavior = "";
+  }, []);
+
+  const cancelMobileScrollAnimation = useCallback(() => {
+    if (scrollAnimFrameRef.current) {
+      window.cancelAnimationFrame(scrollAnimFrameRef.current);
+      scrollAnimFrameRef.current = 0;
+    }
+    animatingTargetIndexRef.current = null;
+  }, []);
+
+  const animateToMobileSection = useCallback(
+    (targetIndex: number) => {
+      const content = contentRef.current;
+      if (!content) {
+        return;
+      }
+
+      const sectionElements = getSectionElements();
+      if (sectionElements.length === 0) {
+        return;
+      }
+
+      const clampedIndex = clamp(targetIndex, 0, sectionElements.length - 1);
+      const maxScrollLeft = Math.max(0, content.scrollWidth - content.clientWidth);
+      const targetLeft = clamp(sectionElements[clampedIndex].offsetLeft, 0, maxScrollLeft);
+
+      cancelMobileScrollAnimation();
+
+      const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const startLeft = content.scrollLeft;
+      const distance = targetLeft - startLeft;
+
+      if (prefersReducedMotion || Math.abs(distance) < 1) {
+        content.style.scrollSnapType = "none";
+        content.style.scrollBehavior = "auto";
+        content.scrollLeft = targetLeft;
+        restoreMobileSnapStyles(content);
+        setActiveSection(sections[clampedIndex].id);
+        return;
+      }
+
+      content.style.scrollSnapType = "none";
+      content.style.scrollBehavior = "auto";
+      animatingTargetIndexRef.current = clampedIndex;
+
+      const pagesDistance = Math.abs(distance) / Math.max(content.clientWidth, 1);
+      const duration = Math.round(clamp(160 + Math.min(pagesDistance, 3) * 90, 160, 420));
+      const startedAt = performance.now();
+
+      const step = (now: number) => {
+        const progress = clamp((now - startedAt) / duration, 0, 1);
+        const eased = 1 - Math.pow(1 - progress, 3);
+        content.scrollLeft = startLeft + distance * eased;
+
+        if (progress < 1) {
+          scrollAnimFrameRef.current = window.requestAnimationFrame(step);
+          return;
+        }
+
+        scrollAnimFrameRef.current = 0;
+        animatingTargetIndexRef.current = null;
+        content.scrollLeft = targetLeft;
+        restoreMobileSnapStyles(content);
+        setActiveSection(sections[clampedIndex].id);
+      };
+
+      scrollAnimFrameRef.current = window.requestAnimationFrame(step);
+    },
+    [cancelMobileScrollAnimation, restoreMobileSnapStyles],
+  );
 
   useEffect(() => {
-    const elements = sections
-      .map((section) => document.getElementById(section.id))
-      .filter((element): element is HTMLElement => element !== null);
-    const isMobile = window.matchMedia("(max-width: 960px)").matches;
+    const mediaQuery = window.matchMedia(MOBILE_MEDIA_QUERY);
+    const handleMediaChange = (event: MediaQueryListEvent) => {
+      setIsMobile(event.matches);
+    };
 
-    console.log(isMobile ? "移动端" : "PC端");
+    setIsMobile(mediaQuery.matches);
+    mediaQuery.addEventListener("change", handleMediaChange);
 
+    return () => {
+      mediaQuery.removeEventListener("change", handleMediaChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (isMobile) {
+      return;
+    }
+
+    const elements = getSectionElements();
     const observer = new IntersectionObserver(
       (entries) => {
         const visibleEntries = entries
@@ -28,12 +182,12 @@ function App() {
           .sort((a, b) => b.intersectionRatio - a.intersectionRatio);
 
         if (visibleEntries[0]) {
-          setActiveSection(visibleEntries[0].target.id as (typeof sections)[number]["id"]);
+          setActiveSection(visibleEntries[0].target.id as SectionId);
         }
       },
       {
-        root: isMobile ? contentRef.current : null,
-        rootMargin: isMobile ? "0px -55% 0px -20%" : "-20% 0px -55% 0px",
+        root: null,
+        rootMargin: "-20% 0px -55% 0px",
         threshold: [0.2, 0.35, 0.5, 0.7],
       },
     );
@@ -43,104 +197,379 @@ function App() {
     return () => {
       observer.disconnect();
     };
-  }, []);
+  }, [isMobile]);
 
   useEffect(() => {
+    if (!isMobile) {
+      return;
+    }
+
+    const pageRoot = pageRootRef.current;
     const content = contentRef.current;
-    if (!content) {
+    if (!pageRoot || !content) {
       return;
     }
 
-    const isMobile = window.matchMedia("(max-width: 960px)").matches;
-    const prefersReducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo(0, 0);
 
-    if (!isMobile || prefersReducedMotion) {
-      return;
-    }
+    type GestureMode =
+      | "idle"
+      | "pending"
+      | "native-horizontal"
+      | "native-vertical"
+      | "vertical-scrub"
+      | "sidebar-horizontal-scrub"
+      | "ignored";
 
-    const hintDistance = Math.min(72, Math.max(40, Math.round(window.innerWidth * 0.12)));
-    let startTimer = 0;
-    let returnTimer = 0;
-    let restoreTimer = 0;
-    let animationFrame = 0;
+    let gestureMode: GestureMode = "idle";
+    let activeTouchId: number | null = null;
+    let startX = 0;
+    let startY = 0;
+    let lastX = 0;
+    let lastY = 0;
+    let startTime = 0;
+    let startScrollLeft = 0;
+    let startIndex = 0;
+    let startedInContent = false;
+    let touchTarget: EventTarget | null = null;
+    let wasInterruptedAnimation = false;
+    let lastWheelFlipAt = 0;
 
-    const animateScroll = (from: number, to: number, duration: number, onDone?: () => void) => {
-      const start = performance.now();
-
-      const step = (now: number) => {
-        const elapsed = now - start;
-        const progress = Math.min(elapsed / duration, 1);
-        const eased = 0.5 - Math.cos(progress * Math.PI) / 2;
-
-        content.scrollLeft = from + (to - from) * eased;
-
-        if (progress < 1) {
-          animationFrame = window.requestAnimationFrame(step);
-          return;
-        }
-
-        animationFrame = 0;
-        onDone?.();
-      };
-
-      animationFrame = window.requestAnimationFrame(step);
-    };
-
-    const runHint = () => {
-      if (content.scrollWidth <= content.clientWidth) {
+    const syncActiveSectionFromScroll = () => {
+      const width = content.clientWidth;
+      if (width <= 0) {
         return;
       }
 
-      const previousSnapType = content.style.scrollSnapType;
-      content.style.scrollSnapType = "none";
-      content.scrollLeft = 0;
-
-      returnTimer = window.setTimeout(() => {
-        animateScroll(hintDistance, 0, 600);
-      }, 760);
-
-      restoreTimer = window.setTimeout(() => {
-        content.style.scrollSnapType = previousSnapType;
-      }, 1500);
-
-      animateScroll(0, hintDistance, 680);
+      const index = clamp(Math.round(content.scrollLeft / width), 0, sections.length - 1);
+      setActiveSection(sections[index].id);
     };
 
-    startTimer = window.setTimeout(() => {
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(runHint);
-      });
-    }, 900);
+    const initialSections = getSectionElements();
+    const initialIndex = sections.findIndex((section) => section.id === activeSectionRef.current);
+    if (initialIndex >= 0 && initialSections[initialIndex]) {
+      const maxScrollLeft = Math.max(0, content.scrollWidth - content.clientWidth);
+      const initialLeft = clamp(initialSections[initialIndex].offsetLeft, 0, maxScrollLeft);
+      content.style.scrollSnapType = "none";
+      content.style.scrollBehavior = "auto";
+      content.scrollLeft = initialLeft;
+      restoreMobileSnapStyles(content);
+    }
+
+    syncActiveSectionFromScroll();
+
+    const findTrackedTouch = (touches: TouchList): Touch | null => {
+      if (activeTouchId !== null) {
+        for (let i = 0; i < touches.length; i += 1) {
+          if (touches[i].identifier === activeTouchId) {
+            return touches[i];
+          }
+        }
+      }
+      return touches[0] ?? null;
+    };
+
+    const hasTrackedTouchEnded = (changedTouches: TouchList): boolean => {
+      if (activeTouchId === null) {
+        return true;
+      }
+      for (let i = 0; i < changedTouches.length; i += 1) {
+        if (changedTouches[i].identifier === activeTouchId) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const resetGestureState = () => {
+      gestureMode = "idle";
+      activeTouchId = null;
+      touchTarget = null;
+      wasInterruptedAnimation = false;
+    };
+
+    const handleTouchStart = (event: TouchEvent) => {
+      if (event.touches.length > 1) {
+        if (
+          gestureMode === "vertical-scrub" ||
+          gestureMode === "sidebar-horizontal-scrub" ||
+          wasInterruptedAnimation
+        ) {
+          animateToMobileSection(startIndex);
+        }
+        resetGestureState();
+        gestureMode = "ignored";
+        return;
+      }
+
+      const touch = event.touches[0];
+      if (!touch) {
+        return;
+      }
+
+      const sectionElements = getSectionElements();
+      const interruptedTarget = animatingTargetIndexRef.current;
+
+      if (interruptedTarget !== null) {
+        cancelMobileScrollAnimation();
+        wasInterruptedAnimation = true;
+        startIndex = interruptedTarget;
+      } else {
+        wasInterruptedAnimation = false;
+        startIndex = getClosestSectionIndex(content.scrollLeft, sectionElements);
+      }
+
+      gestureMode = "pending";
+      activeTouchId = touch.identifier;
+      startX = touch.clientX;
+      startY = touch.clientY;
+      lastX = touch.clientX;
+      lastY = touch.clientY;
+      startTime = performance.now();
+      startScrollLeft = content.scrollLeft;
+      touchTarget = event.target;
+      startedInContent = event.target instanceof Node && content.contains(event.target);
+    };
+
+    const handleTouchMove = (event: TouchEvent) => {
+      if (gestureMode === "idle" || gestureMode === "ignored") {
+        return;
+      }
+
+      if (event.touches.length > 1) {
+        if (
+          gestureMode === "vertical-scrub" ||
+          gestureMode === "sidebar-horizontal-scrub" ||
+          wasInterruptedAnimation
+        ) {
+          animateToMobileSection(startIndex);
+        }
+        resetGestureState();
+        gestureMode = "ignored";
+        return;
+      }
+
+      const touch = findTrackedTouch(event.touches);
+      if (!touch) {
+        return;
+      }
+
+      const dx = touch.clientX - startX;
+      const dy = touch.clientY - startY;
+      lastX = touch.clientX;
+      lastY = touch.clientY;
+
+      if (gestureMode === "pending") {
+        if (Math.abs(dx) <= AXIS_LOCK_THRESHOLD && Math.abs(dy) <= AXIS_LOCK_THRESHOLD) {
+          return;
+        }
+
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          if (startedInContent) {
+            gestureMode = "native-horizontal";
+            restoreMobileSnapStyles(content);
+            return;
+          }
+
+          gestureMode = "sidebar-horizontal-scrub";
+          content.style.scrollSnapType = "none";
+          content.style.scrollBehavior = "auto";
+        } else {
+          const sectionElements = getSectionElements();
+          const activeSectionEl = sectionElements[startIndex];
+          const startedInsideActiveSection =
+            touchTarget instanceof Node && Boolean(activeSectionEl?.contains(touchTarget));
+          const scrollDirection = dy < 0 ? "down" : "up";
+
+          if (
+            startedInsideActiveSection &&
+            canSectionScrollVertically(activeSectionEl, scrollDirection)
+          ) {
+            gestureMode = "native-vertical";
+            restoreMobileSnapStyles(content);
+            return;
+          }
+
+          gestureMode = "vertical-scrub";
+          content.style.scrollSnapType = "none";
+          content.style.scrollBehavior = "auto";
+        }
+      }
+
+      if (gestureMode === "vertical-scrub") {
+        if (event.cancelable) {
+          event.preventDefault();
+        }
+        const maxScrollLeft = Math.max(0, content.scrollWidth - content.clientWidth);
+        content.scrollLeft = clamp(
+          startScrollLeft - dy * VERTICAL_SCRUB_MULTIPLIER,
+          0,
+          maxScrollLeft,
+        );
+        return;
+      }
+
+      if (gestureMode === "sidebar-horizontal-scrub") {
+        if (event.cancelable) {
+          event.preventDefault();
+        }
+        const maxScrollLeft = Math.max(0, content.scrollWidth - content.clientWidth);
+        content.scrollLeft = clamp(startScrollLeft - dx, 0, maxScrollLeft);
+      }
+    };
+
+    const handleTouchEndOrCancel = (event: TouchEvent) => {
+      if (gestureMode === "idle") {
+        return;
+      }
+
+      if (gestureMode === "ignored") {
+        if (event.touches.length === 0) {
+          resetGestureState();
+        }
+        return;
+      }
+
+      if (!hasTrackedTouchEnded(event.changedTouches) && event.touches.length > 0) {
+        return;
+      }
+
+      const endedTouch = findTrackedTouch(event.changedTouches);
+      if (endedTouch) {
+        lastX = endedTouch.clientX;
+        lastY = endedTouch.clientY;
+      }
+
+      const mode = gestureMode;
+      const interrupted = wasInterruptedAnimation;
+      const originIndex = startIndex;
+      const dt = Math.max(performance.now() - startTime, 1);
+
+      if (mode === "vertical-scrub" || mode === "sidebar-horizontal-scrub") {
+        const sectionElements = getSectionElements();
+        const delta = mode === "vertical-scrub" ? lastY - startY : lastX - startX;
+        const velocity = delta / dt;
+        const shouldAdvance =
+          Math.abs(delta) >= SWIPE_DISTANCE_THRESHOLD ||
+          (Math.abs(velocity) >= SWIPE_VELOCITY_THRESHOLD &&
+            Math.abs(delta) >= SWIPE_MIN_FLICK_DISTANCE);
+        const targetIndex = shouldAdvance
+          ? clamp(originIndex + (delta < 0 ? 1 : -1), 0, sectionElements.length - 1)
+          : originIndex;
+
+        resetGestureState();
+        animateToMobileSection(targetIndex);
+        return;
+      }
+
+      resetGestureState();
+
+      if (mode === "pending" && interrupted) {
+        animateToMobileSection(originIndex);
+      }
+    };
+
+    const handleWheel = (event: WheelEvent) => {
+      const unitScale =
+        event.deltaMode === WheelEvent.DOM_DELTA_LINE
+          ? 16
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+            ? content.clientHeight || 400
+            : 1;
+      const deltaX = event.deltaX * unitScale;
+      const deltaY = event.deltaY * unitScale;
+
+      if (Math.abs(deltaX) > Math.abs(deltaY)) {
+        if (animatingTargetIndexRef.current !== null) {
+          cancelMobileScrollAnimation();
+          restoreMobileSnapStyles(content);
+        }
+        return;
+      }
+
+      if (Math.abs(deltaY) === 0) {
+        return;
+      }
+
+      const sectionElements = getSectionElements();
+      const currentIndex =
+        animatingTargetIndexRef.current ??
+        getClosestSectionIndex(content.scrollLeft, sectionElements);
+      const activeSectionEl = sectionElements[currentIndex];
+      const wheelInActiveSection =
+        event.target instanceof Node && Boolean(activeSectionEl?.contains(event.target));
+      const scrollDirection = deltaY > 0 ? "down" : "up";
+
+      if (
+        wheelInActiveSection &&
+        canSectionScrollVertically(activeSectionEl, scrollDirection)
+      ) {
+        return;
+      }
+
+      const now = performance.now();
+      const inCooldown = now - lastWheelFlipAt < WHEEL_FLIP_COOLDOWN_MS;
+
+      if (Math.abs(deltaY) < WHEEL_DELTA_THRESHOLD) {
+        if (inCooldown && event.cancelable) {
+          event.preventDefault();
+        }
+        return;
+      }
+
+      if (event.cancelable) {
+        event.preventDefault();
+      }
+
+      if (inCooldown) {
+        return;
+      }
+
+      const nextIndex = clamp(
+        currentIndex + (deltaY > 0 ? 1 : -1),
+        0,
+        sectionElements.length - 1,
+      );
+      lastWheelFlipAt = now;
+
+      if (nextIndex !== currentIndex) {
+        animateToMobileSection(nextIndex);
+      }
+    };
+
+    content.addEventListener("scroll", syncActiveSectionFromScroll, { passive: true });
+    pageRoot.addEventListener("touchstart", handleTouchStart, { passive: true });
+    pageRoot.addEventListener("touchmove", handleTouchMove, { passive: false });
+    pageRoot.addEventListener("touchend", handleTouchEndOrCancel, { passive: true });
+    pageRoot.addEventListener("touchcancel", handleTouchEndOrCancel, { passive: true });
+    pageRoot.addEventListener("wheel", handleWheel, { passive: false });
 
     return () => {
-      window.clearTimeout(startTimer);
-      window.clearTimeout(returnTimer);
-      window.clearTimeout(restoreTimer);
-      if (animationFrame) {
-        window.cancelAnimationFrame(animationFrame);
-      }
-      content.style.scrollSnapType = "";
+      cancelMobileScrollAnimation();
+      restoreMobileSnapStyles(content);
+      content.scrollLeft = 0;
+      content.removeEventListener("scroll", syncActiveSectionFromScroll);
+      pageRoot.removeEventListener("touchstart", handleTouchStart);
+      pageRoot.removeEventListener("touchmove", handleTouchMove);
+      pageRoot.removeEventListener("touchend", handleTouchEndOrCancel);
+      pageRoot.removeEventListener("touchcancel", handleTouchEndOrCancel);
+      pageRoot.removeEventListener("wheel", handleWheel);
     };
-  }, []);
+  }, [animateToMobileSection, cancelMobileScrollAnimation, isMobile, restoreMobileSnapStyles]);
 
-  const handleNavClick = (
-    event: MouseEvent<HTMLAnchorElement>,
-    sectionId: (typeof sections)[number]["id"],
-  ) => {
+  const handleNavClick = (event: MouseEvent<HTMLAnchorElement>, sectionId: SectionId) => {
     event.preventDefault();
 
-    const target = document.getElementById(sectionId);
-    if (!target) {
+    if (isMobile) {
+      const targetIndex = sections.findIndex((section) => section.id === sectionId);
+      if (targetIndex !== -1) {
+        animateToMobileSection(targetIndex);
+      }
       return;
     }
 
-    const isMobile = window.matchMedia("(max-width: 960px)").matches;
-
-    if (isMobile && contentRef.current) {
-      contentRef.current.scrollTo({
-        left: target.offsetLeft,
-        behavior: "smooth",
-      });
+    const target = document.getElementById(sectionId);
+    if (!target) {
       return;
     }
 
@@ -151,7 +580,7 @@ function App() {
   };
 
   return (
-    <div className="page-root">
+    <div className="page-root" ref={pageRootRef}>
       <div className="page-background" aria-hidden="true">
         <LivingAsciiBackground />
       </div>
